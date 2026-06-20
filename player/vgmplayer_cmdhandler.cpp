@@ -260,8 +260,8 @@
 	{0xFF, 0x05, &VGMPlayer::Cmd_unknown},              // ED
 	{0xFF, 0x05, &VGMPlayer::Cmd_unknown},              // EE
 	{0xFF, 0x05, &VGMPlayer::Cmd_unknown},              // EF
-	{0xFF, 0x05, &VGMPlayer::Cmd_unknown},              // F0
-	{0xFF, 0x05, &VGMPlayer::Cmd_unknown},              // F1
+	{0xFF, 0x05, &VGMPlayer::Cmd_PSXSPU_RegWrite}, // F0 PSX SPU write16
+	{0xFF, 0x0D, &VGMPlayer::Cmd_PSXSPU_RamCopy}, // F1 PSX SPU RAM copy
 	{0xFF, 0x05, &VGMPlayer::Cmd_unknown},              // F2
 	{0xFF, 0x05, &VGMPlayer::Cmd_unknown},              // F3
 	{0xFF, 0x05, &VGMPlayer::Cmd_unknown},              // F4
@@ -695,6 +695,27 @@ void VGMPlayer::Cmd_DataBlock(void)
 	chipID = (dblkLen & 0x80000000) >> 31;
 	dblkLen &= 0x7FFFFFFF;
 	_filePos += 0x07;
+
+	if (dblkType == 0xC0)
+	{
+		if (dblkLen >= 0x04)
+		{
+			CHIP_DEVICE* psxDev = GetDevicePtr(0x2F, 0);
+			_psxSpuExpRamBlocks ++;
+			_psxSpuExpRamBytes += dblkLen - 0x04;
+			if (psxDev != NULL && psxDev->romWrite != NULL)
+				psxDev->romWrite(psxDev->base.defInf.dataPtr, ReadLE32(&fData[0x00]), dblkLen - 0x04, &fData[0x04]);
+		}
+		_filePos += dblkLen;
+		return;
+	}
+	if (dblkType == 0xC1)
+	{
+		if (_curLoop == 0)
+			_psxSpuRamBank.insert(_psxSpuRamBank.end(), &fData[0x00], &fData[dblkLen]);
+		_filePos += dblkLen;
+		return;
+	}
 	
 	switch(dblkType & 0xC0)
 	{
@@ -806,6 +827,30 @@ void VGMPlayer::Cmd_DataBlock(void)
 	}
 	
 	_filePos += dblkLen;
+	return;
+}
+
+void VGMPlayer::Cmd_PSXSPU_RegWrite(void)
+{
+	CHIP_DEVICE* psxDev = GetDevicePtr(0x2F, 0);
+	_psxSpuExpRegWrites ++;
+	if (psxDev != NULL && psxDev->writeM16 != NULL)
+		psxDev->writeM16(psxDev->base.defInf.dataPtr, ReadLE16(&fData[0x01]), ReadLE16(&fData[0x03]));
+	return;
+}
+
+void VGMPlayer::Cmd_PSXSPU_RamCopy(void)
+{
+	UINT32 bankOfs = ReadLE32(&fData[0x01]);
+	UINT32 ramAddr = ReadLE32(&fData[0x05]);
+	UINT32 dataLen = ReadLE32(&fData[0x09]);
+	CHIP_DEVICE* psxDev = GetDevicePtr(0x2F, 0);
+	_psxSpuExpRamBlocks ++;
+	_psxSpuExpRamBytes += dataLen;
+	if (bankOfs > _psxSpuRamBank.size() || dataLen > _psxSpuRamBank.size() - bankOfs)
+		return;
+	if (psxDev != NULL && psxDev->romWrite != NULL && dataLen)
+		psxDev->romWrite(psxDev->base.defInf.dataPtr, ramAddr, dataLen, &_psxSpuRamBank[bankOfs]);
 	return;
 }
 

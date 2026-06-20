@@ -140,6 +140,46 @@ INLINE void SaveDeviceConfig(std::vector<UINT8>& dst, const void* srcData, size_
 	return;
 }
 
+INLINE UINT8 ScanForPSXSPU(const UINT8* fileData, UINT32 dataOfs, UINT32 dataEnd)
+{
+	UINT32 filePos = dataOfs;
+	while(filePos < dataEnd)
+	{
+		UINT8 curCmd = fileData[filePos];
+		if (curCmd == 0x66)
+			return 0;
+		if (curCmd == 0xF0)
+			return 1;
+		if (curCmd == 0xF1)
+			return 1;
+		if (curCmd == 0x67)
+		{
+			UINT8 dblkType;
+			UINT32 dblkLen;
+			if (filePos + 0x07 > dataEnd)
+				return 0;
+			dblkType = fileData[filePos + 0x02];
+			dblkLen = ReadLE32(&fileData[filePos + 0x03]) & 0x7FFFFFFF;
+			if (dblkType == 0xC0 || dblkType == 0xC1)
+				return 1;
+			filePos += 0x07 + dblkLen;
+		}
+		else if (curCmd == 0x61)
+		{
+			filePos += 0x03;
+		}
+		else if (curCmd == 0x62 || curCmd == 0x63 || (curCmd >= 0x70 && curCmd <= 0x7F))
+		{
+			filePos += 0x01;
+		}
+		else
+		{
+			return 0;
+		}
+	}
+	return 0;
+}
+
 VGMPlayer::VGMPlayer() :
 	_filePos(0),
 	_fileTick(0),
@@ -162,6 +202,11 @@ VGMPlayer::VGMPlayer() :
 	_lastTsMult = 0;
 	_lastTsDiv = 0;
 	_opl4YRW801Req = 0x00;
+	_psxSpuEnabled = 0;
+	_psxSpuRamBank.clear();
+	_psxSpuExpRegWrites = 0;
+	_psxSpuExpRamBlocks = 0;
+	_psxSpuExpRamBytes = 0;
 	
 	for (optChip = 0x00; optChip < 0x100; optChip ++)
 	{
@@ -370,6 +415,7 @@ UINT8 VGMPlayer::ParseHeader(void)
 	_opl4YRW801Req = 0x00;
 	if (GetChipCount(0x0D))	// YMF278B / OPL4
 		ParseFileForOPL4ROMRequirement();
+	_psxSpuEnabled = ScanForPSXSPU(_fileData, _fileHdr.dataOfs, _fileHdr.dataEnd);
 	
 	return 0x00;
 }
@@ -507,6 +553,11 @@ UINT8 VGMPlayer::UnloadFile(void)
 	_fileHdr.fileVer = 0xFFFFFFFF;
 	_fileHdr.dataOfs = 0x00;
 	_opl4YRW801Req = 0x00;
+	_psxSpuEnabled = 0;
+	_psxSpuRamBank.clear();
+	_psxSpuExpRegWrites = 0;
+	_psxSpuExpRamBlocks = 0;
+	_psxSpuExpRamBytes = 0;
 	_devNames.clear();
 	_devices.clear();
 	_devCfgs.clear();
@@ -1044,6 +1095,10 @@ UINT8 VGMPlayer::Reset(void)
 	memset(&_pcmComprTbl, 0x00, sizeof(PCM_COMPR_TBL));
 	
 	_ym2612pcm_bnkPos = 0x00;
+	_psxSpuExpRegWrites = 0x00;
+	_psxSpuExpRamBlocks = 0x00;
+	_psxSpuExpRamBytes = 0x00;
+	_psxSpuRamBank.clear();
 	memset(_rf5cBank, 0x00, sizeof(_rf5cBank));
 	for (chipID = 0; chipID < 2; chipID ++)
 	{
@@ -1419,6 +1474,21 @@ void VGMPlayer::GenerateDeviceConfig(void)
 			_devCfgs.push_back(sdCfg);
 		}	// for (chipID)
 	}	// end for (vgmChip)
+
+	if (_psxSpuEnabled)
+	{
+		DEV_GEN_CFG devCfg;
+		SONG_DEV_CFG sdCfg;
+		memset(&devCfg, 0x00, sizeof(DEV_GEN_CFG));
+		devCfg.clock = 44100;
+		devCfg.smplRate = 44100;
+		SaveDeviceConfig(sdCfg.cfgData, &devCfg, sizeof(DEV_GEN_CFG));
+		sdCfg.deviceID = (size_t)-1;
+		sdCfg.vgmChipType = 0x2F;
+		sdCfg.type = DEVID_PSX_SPU;
+		sdCfg.instance = 0;
+		_devCfgs.push_back(sdCfg);
+	}
 	
 	return;
 }
@@ -1539,6 +1609,13 @@ void VGMPlayer::InitDevices(void)
 			SndEmu_GetDeviceFunc(devInf->devDef, RWF_MEMORY | RWF_WRITE, DEVRW_BLOCK, 0x5241, (void**)&chipDev.romWriteB);
 			if (_opl4YRW801Req & (1 << chipID))
 				LoadOPL4ROM(&chipDev);
+			break;
+		case DEVID_PSX_SPU:
+			retVal = SndEmu_Start2(chipType, devCfg, devInf, _userDevList, _devStartOpts);
+			if (retVal)
+				break;
+			SndEmu_GetDeviceFunc(devInf->devDef, RWF_REGISTER | RWF_WRITE, DEVRW_A16D16, 0, (void**)&chipDev.writeM16);
+			SndEmu_GetDeviceFunc(devInf->devDef, RWF_MEMORY | RWF_WRITE, DEVRW_BLOCK, 0, (void**)&chipDev.romWrite);
 			break;
 		case DEVID_32X_PWM:
 			retVal = SndEmu_Start2(chipType, devCfg, devInf, _userDevList, _devStartOpts);

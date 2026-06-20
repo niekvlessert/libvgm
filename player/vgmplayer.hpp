@@ -274,6 +274,8 @@ protected:
 	void Cmd_AY_Stereo(void);				// command 30 - set AY8910 stereo mask
 	void Cmd_BSMT2000_Reg(void);			// command C9 - BSMT2000 register write (16-bit data, 8-bit offset)
 	void Cmd_BSMT2000_Mode(void);			// command 32 - BSMT2000 mode change (8-bit data)
+	void Cmd_PSXSPU_RegWrite(void);	// command F0 - PSX SPU write16
+	void Cmd_PSXSPU_RamCopy(void);	// command F1 - PSX SPU RAM bank copy
 
 	CPCONV* _cpcUTF16;	// UTF-16 LE -> UTF-8 codepage conversion
 	DEV_LOGGER _logger;
@@ -371,6 +373,11 @@ protected:
 	UINT32 _ym2612pcm_bnkPos;
 	UINT8 _rf5cBank[2][2];	// [0 RF5C68 / 1 RF5C164][chipID]
 	QSOUND_WORK _qsWork[2];
+	UINT8 _psxSpuEnabled;
+	std::vector<UINT8> _psxSpuRamBank;
+	UINT32 _psxSpuExpRegWrites;
+	UINT32 _psxSpuExpRamBlocks;
+	UINT32 _psxSpuExpRamBytes;
 
 	UINT8 _v101Fix;	// enable hack/fix for v1.00/v1.01 VGMs with FM clock
 	UINT32 _v101ym2413clock;

@@ -50,5 +50,6 @@
 #define DEVID_BSMT2000	0x2E
 #define DEVID_ICS2115	0x2F
 #define DEVID_YM2414	0x81	// YM2414 (OPZ), used in TX81Z
+#define DEVID_PSX_SPU	0x82	// PlayStation SPU
 
 #endif	// __SOUNDDEVS_H__
