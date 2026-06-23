@@ -9,6 +9,7 @@ set(PLAYER_FILES
 	droplayer.cpp
 	gymplayer.cpp
 	s98player.cpp
+	vgmd_resource.cpp
 	vgmplayer_cmdhandler.cpp
 	vgmplayer.cpp
 	playera.cpp
@@ -21,6 +22,7 @@ set(PLAYER_HEADERS
 	droplayer.hpp
 	gymplayer.hpp
 	s98player.hpp
+	vgmd_resource.hpp
 	vgmplayer.hpp
 	playera.hpp
 )

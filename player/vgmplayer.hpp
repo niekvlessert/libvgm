@@ -10,6 +10,7 @@
 #include "../utils/DataLoader.h"
 #include "../emu/logging.h"
 #include "dblk_compr.h"
+#include "vgmd_resource.hpp"
 #include <vector>
 #include <string>
 
@@ -191,6 +192,8 @@ public:
 	
 protected:
 	UINT8 ParseHeader(void);
+	UINT8 LoadDetachedResources(DATA_LOADER* dataLoader);
+	UINT8 UnpackVGMDZ(DATA_LOADER* dataLoader);
 	void ParseXHdr_Data32(UINT32 fileOfs, std::vector<XHDR_DATA32>& xData);
 	void ParseXHdr_Data16(UINT32 fileOfs, std::vector<XHDR_DATA16>& xData);
 	
@@ -237,6 +240,7 @@ protected:
 	void Cmd_DelaySamplesN1(void);			// command 70..7F - wait (N+1) samples
 	void DoRAMOfsPatches(UINT8 chipType, UINT8 chipID, UINT32& dataOfs, UINT32& dataLen);
 	void Cmd_DataBlock(void);				// command 67
+	void ProcessDataBlock(UINT8 dblkType, UINT8 chipID, UINT32 dblkLen, const UINT8* dataPtr);
 	void Cmd_PcmRamWrite(void);				// command 68
 	void Cmd_YM2612PCM_Delay(void);			// command 80..8F - write YM2612 PCM from data block + delay by N samples
 	void Cmd_YM2612PCM_Seek(void);			// command E0 - set YM2612 PCM data offset
@@ -282,6 +286,8 @@ protected:
 	DEV_LOGGER _logger;
 	DATA_LOADER *_dLoad;
 	const UINT8* _fileData;	// data pointer for quick access, equals _dLoad->GetFileData().data()
+	std::vector<UINT8> _vgmdFileData;
+	VGMDResourceManager _vgmdResMgr;
 	std::vector<UINT8> _yrwRom;	// cache for OPL4 sample ROM (yrw801.rom)
 	UINT8 _shownCmdWarnings[0x100];
 	

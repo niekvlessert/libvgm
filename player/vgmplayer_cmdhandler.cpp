@@ -681,20 +681,58 @@ void VGMPlayer::DoRAMOfsPatches(UINT8 chipType, UINT8 chipID, UINT32& dataOfs, U
 void VGMPlayer::Cmd_DataBlock(void)
 {
 	UINT8 dblkType;
-	UINT8 chipType;
 	UINT8 chipID;
 	UINT32 dblkLen;
-	UINT32 memSize;
-	UINT32 dataOfs;
-	UINT32 dataLen;
 	const UINT8* dataPtr;
-	CHIP_DEVICE* cDev;
 	
 	dblkType = fData[0x02];
 	dblkLen = ReadLE32(&fData[0x03]);
 	chipID = (dblkLen & 0x80000000) >> 31;
 	dblkLen &= 0x7FFFFFFF;
 	_filePos += 0x07;
+	dataPtr = &fData[0x00];
+
+	if (dblkType == VGMD_MANIFEST_BLOCK)
+	{
+		_filePos += dblkLen;
+		return;
+	}
+	if (dblkType == VGMD_REFERENCE_BLOCK)
+	{
+		std::string resID;
+		const VGMDExternalResource* res;
+		if (dblkLen < 8 || memcmp(dataPtr, "VGMDREF", 7))
+		{
+			emu_logf(&_logger, PLRLOG_ERROR, "Invalid VGMD resource reference at 0x%06X.\n", _filePos - 0x07);
+			_playState |= PLAYSTATE_END;
+			return;
+		}
+		resID.assign((const char*)&dataPtr[7], (const char*)&dataPtr[dblkLen]);
+		while(! resID.empty() && resID[resID.size() - 1] == '\0')
+			resID.erase(resID.size() - 1);
+		res = _vgmdResMgr.GetByID(resID);
+		if (res == NULL || res->data.size() != res->dataSize)
+		{
+			emu_logf(&_logger, PLRLOG_ERROR, "Missing required VGMD resource '%s'.\n", resID.c_str());
+			_playState |= PLAYSTATE_END;
+			return;
+		}
+		ProcessDataBlock(res->blockType, res->chipID, (UINT32)res->data.size(), res->data.empty() ? NULL : &res->data[0]);
+		_filePos += dblkLen;
+		return;
+	}
+	ProcessDataBlock(dblkType, chipID, dblkLen, dataPtr);
+	_filePos += dblkLen;
+	return;
+}
+
+void VGMPlayer::ProcessDataBlock(UINT8 dblkType, UINT8 chipID, UINT32 dblkLen, const UINT8* dataPtr)
+{
+	UINT8 chipType;
+	UINT32 memSize;
+	UINT32 dataOfs;
+	UINT32 dataLen;
+	CHIP_DEVICE* cDev;
 
 	if (dblkType == 0xC0)
 	{
@@ -704,16 +742,14 @@ void VGMPlayer::Cmd_DataBlock(void)
 			_psxSpuExpRamBlocks ++;
 			_psxSpuExpRamBytes += dblkLen - 0x04;
 			if (psxDev != NULL && psxDev->romWrite != NULL)
-				psxDev->romWrite(psxDev->base.defInf.dataPtr, ReadLE32(&fData[0x00]), dblkLen - 0x04, &fData[0x04]);
+				psxDev->romWrite(psxDev->base.defInf.dataPtr, ReadLE32(&dataPtr[0x00]), dblkLen - 0x04, &dataPtr[0x04]);
 		}
-		_filePos += dblkLen;
 		return;
 	}
 	if (dblkType == 0xC1)
 	{
-		if (_curLoop == 0)
-			_psxSpuRamBank.insert(_psxSpuRamBank.end(), &fData[0x00], &fData[dblkLen]);
-		_filePos += dblkLen;
+		if (_curLoop == 0 && dblkLen)
+			_psxSpuRamBank.insert(_psxSpuRamBank.end(), dataPtr, dataPtr + dblkLen);
 		return;
 	}
 	
@@ -726,7 +762,7 @@ void VGMPlayer::Cmd_DataBlock(void)
 		
 		if (dblkType == 0x7F)
 		{
-			ReadPCMComprTable(dblkLen, &fData[0x00], &_pcmComprTbl);
+			ReadPCMComprTable(dblkLen, dataPtr, &_pcmComprTbl);
 		}
 		else
 		{
@@ -734,7 +770,6 @@ void VGMPlayer::Cmd_DataBlock(void)
 			PCM_CDB_INF dbCI;
 			UINT32 oldLen = (UINT32)pcmBnk->data.size();
 			dataLen = dblkLen;
-			dataPtr = &fData[0x00];
 			
 			if (dblkType & 0x40)
 			{
@@ -776,9 +811,9 @@ void VGMPlayer::Cmd_DataBlock(void)
 		
 		if (dblkLen < 0x08)
 			return;
-		memSize = ReadLE32(&fData[0x00]);
-		dataOfs = ReadLE32(&fData[0x04]);
-		dataPtr = &fData[0x08];
+		memSize = ReadLE32(&dataPtr[0x00]);
+		dataOfs = ReadLE32(&dataPtr[0x04]);
+		dataPtr = &dataPtr[0x08];
 		dataLen = dblkLen - 0x08;
 		if (chipType == 0x1C && dataLen && (cDev->flags & 0x01))
 		{
@@ -808,25 +843,23 @@ void VGMPlayer::Cmd_DataBlock(void)
 			if (dblkLen < 0x02)
 				return;
 			// C0..DF: 16-bit addressing
-			dataOfs = ReadLE16(&fData[0x00]);
+			dataOfs = ReadLE16(&dataPtr[0x00]);
 			dataLen = dblkLen - 0x02;
-			dataPtr = &fData[0x02];
+			dataPtr = &dataPtr[0x02];
 		}
 		else
 		{
 			if (dblkLen < 0x04)
 				return;
 			// E0..FF: 32-bit addressing
-			dataOfs = ReadLE32(&fData[0x00]);
+			dataOfs = ReadLE32(&dataPtr[0x00]);
 			dataLen = dblkLen - 0x04;
-			dataPtr = &fData[0x04];
+			dataPtr = &dataPtr[0x04];
 		}
 		DoRAMOfsPatches(chipType, chipID, dataOfs, dataLen);
 		cDev->romWrite(cDev->base.defInf.dataPtr, dataOfs, dataLen, dataPtr);
 		break;
 	}
-	
-	_filePos += dblkLen;
 	return;
 }
 

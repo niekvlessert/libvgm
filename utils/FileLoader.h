@@ -12,6 +12,7 @@ extern "C" {
 #include "DataLoader.h"
 
 DATA_LOADER *FileLoader_Init(const char *fileName);
+const char *FileLoader_GetFileName(const DATA_LOADER *loader);
 #ifdef HAVE_FILELOADER_W
 #include <wchar.h>
 DATA_LOADER *FileLoader_InitW(const wchar_t *fileName);

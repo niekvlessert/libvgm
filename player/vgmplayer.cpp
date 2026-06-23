@@ -31,6 +31,7 @@
 #include "../utils/StrUtils.h"
 #include "helper.h"
 #include "../emu/logging.h"
+#include "../utils/FileLoader.h"
 
 #ifdef _MSC_VER
 #define snprintf	_snprintf
@@ -278,7 +279,8 @@ const char* VGMPlayer::GetPlayerName(void) const
 	DataLoader_ReadUntil(dataLoader,0x38);
 	if (DataLoader_GetSize(dataLoader) < 0x38)
 		return 0xF1;	// file too small
-	if (memcmp(&DataLoader_GetData(dataLoader)[0x00], "Vgm ", 4))
+	if (memcmp(&DataLoader_GetData(dataLoader)[0x00], "Vgm ", 4) &&
+		memcmp(&DataLoader_GetData(dataLoader)[0x00], "VGMDZ001", 8))
 		return 0xF0;	// invalid signature
 	return 0x00;
 }
@@ -293,15 +295,32 @@ UINT8 VGMPlayer::LoadFile(DATA_LOADER *dataLoader)
 	_dLoad = NULL;
 	DataLoader_ReadUntil(dataLoader,0x38);
 	_fileData = DataLoader_GetData(dataLoader);
-	if (DataLoader_GetSize(dataLoader) < 0x38 || memcmp(&_fileData[0x00], "Vgm ", 4))
+	if (DataLoader_GetSize(dataLoader) < 0x38)
 		return 0xF0;	// invalid file
 	
 	_dLoad = dataLoader;
 	DataLoader_ReadAll(_dLoad);
 	_fileData = DataLoader_GetData(_dLoad);
+	_vgmdFileData.clear();
+	_vgmdResMgr.Reset();
+	if (! memcmp(&_fileData[0x00], "VGMDZ001", 8))
+	{
+		UINT8 retVal = UnpackVGMDZ(dataLoader);
+		if (retVal)
+			return retVal;
+	}
+	if (memcmp(&_fileData[0x00], "Vgm ", 4))
+		return 0xF0;	// invalid file
 	
 	// parse main header
 	ParseHeader();
+	{
+		UINT8 retVal = LoadDetachedResources(dataLoader);
+		if (retVal)
+			return retVal;
+	}
+	if (GetChipCount(0x0D))	// YMF278B / OPL4
+		ParseFileForOPL4ROMRequirement();
 	
 	// parse extra headers
 	ParseXHdr_Data32(_fileHdr.xhChpClkOfs, _xHdrChipClk);
@@ -314,6 +333,98 @@ UINT8 VGMPlayer::LoadFile(DATA_LOADER *dataLoader)
 	
 	RefreshTSRates();	// make Tick2Sample etc. work
 	
+	return 0x00;
+}
+
+UINT8 VGMPlayer::UnpackVGMDZ(DATA_LOADER* dataLoader)
+{
+	const UINT8* data = DataLoader_GetData(dataLoader);
+	UINT32 size = DataLoader_GetSize(dataLoader);
+	UINT32 pos;
+	UINT32 vgmSize;
+	UINT32 resCount;
+	UINT32 curRes;
+	if (size < 0x10 || memcmp(data, "VGMDZ001", 8))
+		return 0xF0;
+	vgmSize = ReadLE32(&data[0x08]);
+	resCount = ReadLE32(&data[0x0C]);
+	pos = 0x10;
+	if (vgmSize > size - pos)
+		return 0xF1;
+	_vgmdFileData.assign(&data[pos], &data[pos + vgmSize]);
+	pos += vgmSize;
+	for (curRes = 0; curRes < resCount; curRes++)
+	{
+		UINT16 idLen;
+		UINT32 dataLen;
+		std::string id;
+		if (pos + 0x06 > size)
+			return 0xF2;
+		idLen = ReadLE16(&data[pos + 0x00]);
+		dataLen = ReadLE32(&data[pos + 0x02]);
+		pos += 0x06;
+		if (idLen == 0 || idLen > size - pos)
+			return 0xF2;
+		id.assign((const char*)&data[pos], (const char*)&data[pos + idLen]);
+		pos += idLen;
+		if (dataLen > size - pos)
+			return 0xF2;
+		_vgmdResMgr.AddEmbedded(id, dataLen ? &data[pos] : NULL, dataLen);
+		pos += dataLen;
+	}
+	_fileData = _vgmdFileData.empty() ? NULL : &_vgmdFileData[0];
+	return 0x00;
+}
+
+UINT8 VGMPlayer::LoadDetachedResources(DATA_LOADER* dataLoader)
+{
+	UINT32 filePos;
+	const char* fileName;
+	UINT8 retVal;
+	for (filePos = _fileHdr.dataOfs; filePos < _fileHdr.dataEnd; )
+	{
+		UINT8 curCmd = _fileData[filePos];
+		if (curCmd == 0x67)
+		{
+			UINT8 dblkType;
+			UINT32 dblkLen;
+			if (filePos + 0x07 > _fileHdr.dataEnd)
+				return 0xF3;
+			dblkType = _fileData[filePos + 0x02];
+			dblkLen = ReadLE32(&_fileData[filePos + 0x03]) & 0x7FFFFFFF;
+			if (dblkLen > _fileHdr.dataEnd - filePos - 0x07)
+				return 0xF3;
+			if (dblkType == VGMD_MANIFEST_BLOCK)
+			{
+				retVal = _vgmdResMgr.ParseManifest(&_fileData[filePos + 0x07], dblkLen);
+				if (retVal)
+				{
+					emu_logf(&_logger, PLRLOG_ERROR, "%s\n", _vgmdResMgr.GetLastError().c_str());
+					return retVal;
+				}
+			}
+			filePos += 0x07 + dblkLen;
+		}
+		else if (curCmd == 0x66)
+		{
+			break;
+		}
+		else
+		{
+			if (_CMD_INFO[curCmd].cmdLen == 0 || filePos + _CMD_INFO[curCmd].cmdLen > _fileHdr.dataEnd)
+				return 0xF3;
+			filePos += _CMD_INFO[curCmd].cmdLen;
+		}
+	}
+	if (! _vgmdResMgr.HasManifest())
+		return 0x00;
+	fileName = FileLoader_GetFileName(dataLoader);
+	retVal = _vgmdResMgr.LoadRequired(fileName ? fileName : std::string());
+	if (retVal)
+	{
+		emu_logf(&_logger, PLRLOG_ERROR, "%s\n", _vgmdResMgr.GetLastError().c_str());
+		return retVal;
+	}
 	return 0x00;
 }
 
@@ -550,6 +661,8 @@ UINT8 VGMPlayer::UnloadFile(void)
 	_playState = 0x00;
 	_dLoad = NULL;
 	_fileData = NULL;
+	_vgmdFileData.clear();
+	_vgmdResMgr.Reset();
 	_fileHdr.fileVer = 0xFFFFFFFF;
 	_fileHdr.dataOfs = 0x00;
 	_opl4YRW801Req = 0x00;
@@ -1916,12 +2029,26 @@ void VGMPlayer::ParseFileForOPL4ROMRequirement(void)
 				UINT8 dblkType = _fileData[filePos + 0x02];
 				UINT32 dblkLenRaw = ReadLE32(&_fileData[filePos + 0x03]);
 				UINT32 dblkLen = dblkLenRaw & 0x7FFFFFFF;
-				if (dblkType == 0x84)	// YMF278B ROM
-					fileRom |= 1 << (dblkLenRaw >> 31);
 				if (dblkLen > _fileHdr.dataEnd - filePos - 0x07)
 				{
 					stopScan = 0x01;
 					break;
+				}
+				if (dblkType == 0x84)	// YMF278B ROM
+					fileRom |= 1 << (dblkLenRaw >> 31);
+				else if (dblkType == VGMD_REFERENCE_BLOCK && _vgmdResMgr.HasManifest())
+				{
+					std::string resID;
+					const VGMDExternalResource* res;
+					if (dblkLen >= 8 && ! memcmp(&_fileData[filePos + 0x07], "VGMDREF", 7))
+					{
+						resID.assign((const char*)&_fileData[filePos + 0x0E], (const char*)&_fileData[filePos + 0x07 + dblkLen]);
+						while(! resID.empty() && resID[resID.size() - 1] == '\0')
+							resID.erase(resID.size() - 1);
+						res = _vgmdResMgr.GetByID(resID);
+						if (res != NULL && res->blockType == 0x84)
+							fileRom |= 1 << res->chipID;
+					}
 				}
 				filePos += 0x07 + dblkLen;
 			}

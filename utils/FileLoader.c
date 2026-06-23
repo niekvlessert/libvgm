@@ -261,6 +261,15 @@ DATA_LOADER *FileLoader_Init(const char *fileName)
 	return dLoader;
 }
 
+const char *FileLoader_GetFileName(const DATA_LOADER *loader)
+{
+	const FILE_LOADER *fLoader;
+	if (loader == NULL || loader->_callbacks != &fileLoader || loader->_context == NULL)
+		return NULL;
+	fLoader = (const FILE_LOADER *)loader->_context;
+	return fLoader->fileName;
+}
+
 #if HAVE_FILELOADER_W
 DATA_LOADER *FileLoader_InitW(const wchar_t *fileName)
 {

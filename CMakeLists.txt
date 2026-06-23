@@ -196,6 +196,13 @@ if(USE_SANITIZERS)
 	add_sanitizers(vgmtest)
 endif(USE_SANITIZERS)
 
+add_executable(vgmd_resource_test tests/vgmd_resource_test.cpp)
+target_include_directories(vgmd_resource_test PRIVATE ${LIBVGM_SOURCE_DIR})
+target_link_libraries(vgmd_resource_test PRIVATE vgm-player)
+if(USE_SANITIZERS)
+	add_sanitizers(vgmd_resource_test)
+endif(USE_SANITIZERS)
+
 if(BUILD_LIBEMU AND SNDEMU_PSX_SPU_ALL)
 add_executable(psxspu_coretest psxspu_coretest.c)
 target_include_directories(psxspu_coretest PRIVATE ${LIBVGM_SOURCE_DIR})
@@ -225,6 +232,24 @@ if(USE_SANITIZERS)
 endif(USE_SANITIZERS)
 install(TARGETS vgm2wav DESTINATION "${CMAKE_INSTALL_BINDIR}")
 endif(BUILD_VGM2WAV)
+
+find_package(ZLIB REQUIRED)
+
+add_executable(vgmd_extract tools/vgmd_tool.cpp)
+target_include_directories(vgmd_extract PRIVATE ${LIBVGM_SOURCE_DIR})
+target_link_libraries(vgmd_extract PRIVATE vgm-player)
+add_executable(vgmd_embed tools/vgmd_tool.cpp)
+target_include_directories(vgmd_embed PRIVATE ${LIBVGM_SOURCE_DIR})
+target_link_libraries(vgmd_embed PRIVATE vgm-player)
+add_executable(vgmpack-create tools/vgmpack_create.cpp)
+target_include_directories(vgmpack-create PRIVATE ${LIBVGM_SOURCE_DIR})
+target_link_libraries(vgmpack-create PRIVATE ZLIB::ZLIB vgm-player)
+if(USE_SANITIZERS)
+	add_sanitizers(vgmd_extract)
+	add_sanitizers(vgmd_embed)
+	add_sanitizers(vgmpack-create)
+endif(USE_SANITIZERS)
+install(TARGETS vgmd_extract vgmd_embed vgmpack-create DESTINATION "${CMAKE_INSTALL_BINDIR}")
 
 set(COMMON_HEADERS
 	common_def.h
